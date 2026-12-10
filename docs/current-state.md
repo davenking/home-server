@@ -145,6 +145,22 @@ The RAID uses `mdadm` with an ext4 filesystem.
 
 ## Dashboard Monitoring
 
+### Host dependencies
+
+The dashboard collector requires the following additional packages
+to be installed on the Raspberry Pi host:
+
+- `smartmontools` — SMART drive temperature monitoring.
+- `mdadm` — RAID health monitoring and management.
+- `jq` — JSON parsing and validation of qBittorrent API responses.
+
+Installation:
+
+```bash
+sudo apt update
+sudo apt install smartmontools mdadm jq
+```
+
 The dashboard is updated automatically every minute by the
 `kingypinas-status.timer` systemd timer.
 
@@ -170,6 +186,29 @@ The dashboard currently displays live data for:
 - Gluetun container state and uptime
 The dashboard refreshes status.json automatically every minute without
 requiring the webpage to be manually reloaded.
+
+### qBittorrent operational monitoring
+
+Implemented and tested on 2026-12-10.
+
+- Connection status retrieved directly from the qBittorrent Web API.
+- DHT node count collected alongside container state and uptime.
+- API accessed from within the container using localhost authentication bypass.
+- JSON responses and individual measurements validated using jq.
+- Failed API requests and invalid measurements handled gracefully.
+- Unavailable DHT measurements represented as JSON null.
+- Dashboard connection status displayed using dynamic CSS colours:
+  - Green: Connected
+  - Amber: Firewalled or Unknown
+  - Red: Disconnected
+- Zero or unavailable DHT node counts highlighted in amber.
+- Simulated connectivity failures tested using browser developer tools
+  without interrupting running services.
+- Automatic collection through the existing systemd timer verified.
+
+Container availability and operational connectivity are reported separately.
+
+Automatic recovery remains planned work.
 
 ### Privileged monitoring commands
 

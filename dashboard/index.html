@@ -156,6 +156,20 @@
         font-weight: bold;
       }
 
+      .warning {
+        color: var(--amber);
+        font-weight: bold;
+      }
+
+      .bad {
+        color: var(--red);
+        font-weight: bold;
+      }
+
+
+
+
+
       .footer-note {
         margin-top: 32px;
         color: var(--muted);
@@ -303,6 +317,8 @@
           <p class="card-label">qBittorrent</p>
           <p class="card-value good" id="qbittorrent-status">Loading…</p>
           <p class="card-detail" id="qbittorrent-uptime">Reading current value…</p>
+          <p class="card-detail" id="qbittorrent-connection-status">Reading current value…</p>
+          <p class="card-detail" id="qbittorrent-dht-nodes">Reading current value…</p>
         </article>  
 
         <article class="card">
@@ -349,6 +365,8 @@
         const prowlarrUptime = document.getElementById("prowlarr-uptime");
         const qbittorrentStatus = document.getElementById("qbittorrent-status");
         const qbittorrentUptime = document.getElementById("qbittorrent-uptime");
+        const qbittorrentConnectionStatus = document.getElementById("qbittorrent-connection-status");
+        const qbittorrentDhtNodes = document.getElementById("qbittorrent-dht-nodes");
         const gluetunStatus = document.getElementById("gluetun-status");
         const gluetunUptime = document.getElementById("gluetun-uptime");
 
@@ -416,6 +434,39 @@
             status.qbittorrent_state === "running" ? "Online" : "Offline";
           qbittorrentUptime.textContent =
             `Up ${status.qbittorrent_uptime}`;
+
+
+
+	  const connection = status.qbittorrent_connection_status;
+	  const formattedConnection = connection.charAt(0).toUpperCase() + connection.slice(1);
+	  qbittorrentConnectionStatus.classList.remove("good", "warning", "bad");
+	  if (connection === "connected") {
+	      qbittorrentConnectionStatus.classList.add("good");
+	  } else if (connection === "disconnected") {
+	      qbittorrentConnectionStatus.classList.add("bad");
+	  } else {
+	      qbittorrentConnectionStatus.classList.add("warning");
+	  }
+          qbittorrentConnectionStatus.textContent =
+            `Connection: ${formattedConnection}`;
+
+	  qbittorrentDhtNodes.classList.remove("good", "warning", "bad");
+
+	  if (status.qbittorrent_dht_nodes === 0 ||
+	    status.qbittorrent_dht_nodes === null) {
+	    qbittorrentDhtNodes.classList.add("warning");
+	  }
+
+
+          qbittorrentDhtNodes.textContent =
+            `DHT nodes: ${
+		status.qbittorrent_dht_nodes === null
+			? "Unknown"
+			: status.qbittorrent_dht_nodes
+	    }`;
+
+
+
 
           gluetunStatus.textContent =
             status.gluetun_state === "running" ? "Online" : "Offline";

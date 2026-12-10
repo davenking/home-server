@@ -119,7 +119,35 @@ qbittorrent_uptime=$(printf "%s wks, %s days, %s hrs" \
   "$((qbittorrent_age_seconds % 604800 / 86400))" \
   "$((qbittorrent_age_seconds % 86400 / 3600))")
 
-#Glutun
+# Collect and validate qBittorrent connection information
+if qbit_info=$(docker exec qbittorrent curl -fsS --max-time 10 \
+    http://127.0.0.1:8080/api/v2/transfer/info) &&
+    echo "$qbit_info" | jq -e 'type == "object"' >/dev/null; then
+    qbit_connection_status=$(echo "$qbit_info" | jq -r '
+        if (.connection_status == "connected") or
+           (.connection_status == "firewalled") or
+           (.connection_status == "disconnected")
+        then .connection_status
+        else "unknown"
+        end')
+    qbit_dht_nodes=$(echo "$qbit_info" | jq -r '
+        if (.dht_nodes | type) == "number" and
+           (.dht_nodes >= 0) and
+           (.dht_nodes == (.dht_nodes | floor))
+        then .dht_nodes
+        else "null"
+        end')
+else
+    qbit_connection_status="unknown"
+    qbit_dht_nodes="null"
+fi
+
+
+
+
+
+
+#Gluetun
 gluetun_started=$(docker inspect -f '{{.State.StartedAt}}' gluetun)
 gluetun_started_epoch=$(date -d "$gluetun_started" +%s)
 gluetun_age_seconds=$((current_epoch - gluetun_started_epoch))
@@ -161,6 +189,8 @@ printf '{
   "prowlarr_state": "%s",
   "qbittorrent_uptime": "%s",
   "qbittorrent_state": "%s",
+  "qbittorrent_connection_status": "%s",
+  "qbittorrent_dht_nodes": %s,
   "gluetun_uptime": "%s",
   "gluetun_state": "%s",
   "vpn_health": "%s",
@@ -197,6 +227,8 @@ printf '{
   "$prowlarr_state" \
   "$qbittorrent_uptime" \
   "$qbittorrent_state" \
+  "$qbit_connection_status" \
+  "$qbit_dht_nodes" \
   "$gluetun_uptime" \
   "$gluetun_state" \
   "$vpn_health" \
