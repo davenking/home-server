@@ -208,7 +208,44 @@ Implemented and tested on 2026-12-10.
 
 Container availability and operational connectivity are reported separately.
 
-Automatic recovery remains planned work.
+## qBittorrent Automatic Recovery
+
+**Development milestone: 16 December 2026**
+
+### Stage 1 — Monitoring validation and fault detection
+
+Status: Complete and validated.
+
+Recovery script: `scripts/recover-qbittorrent.sh`
+
+Implemented functionality:
+
+- Reads a consistent snapshot of `status.json`.
+- Accepts an optional alternative JSON file for simulated testing.
+- Validates JSON syntax and structure.
+- Validates measurement data types and permitted values.
+- Validates DHT node count as a non-negative whole number.
+- Validates timestamp type, length, format and conversion.
+- Rejects monitoring data older than 120 seconds.
+- Rejects timestamps in the future.
+- Confirms VPN health and qBittorrent container state.
+- Identifies potential qBittorrent connectivity faults.
+
+A potential fault is identified when Gluetun is healthy, qBittorrent is running, the connection status is firewalled or disconnected, and the DHT node count is zero.
+
+The script has been validated using simulated monitoring data and genuine operational measurements.
+
+### Current limitations
+
+The script operates in observation-only mode.
+
+It does not restart containers, retain state between executions or perform automatic recovery. No automatic execution through systemd has been configured.
+
+### Next development stage
+
+Implement persistent fault detection using distinct, fresh monitoring samples and elapsed time.
+
+Subsequent development will include startup grace periods, recovery cooldowns, retry limits, recovery verification, logging, systemd integration and smartphone notifications.
 
 ### Privileged monitoring commands
 
