@@ -1,12 +1,15 @@
 # KingyPiNAS Current State
 
-Date: 2026-07-29
+Last updated: 2026-12-27
 
 ## Platform Status
 
-The platform has reached a stable baseline.
+The Raspberry Pi 5 server has reached a stable operational baseline.
 
-The Raspberry Pi server is operating reliably using Ethernet-only networking.
+Storage is provided by a four-drive RAID 5 array mounted at `/srv`.
+
+The platform provides automated media management, local and remote
+media playback, system monitoring and archive extraction.
 
 ## Working Services
 
@@ -57,6 +60,26 @@ The Raspberry Pi server is operating reliably using Ethernet-only networking.
   - Running as a Docker container
   - Authenticated Cloudflare Tunnel
   - Provides secure remote access without port forwarding
+
+### Unpackerr
+
+Added: 27 December 2026
+
+Provides automatic extraction of archived downloads before
+Sonarr or Radarr imports them into the media library.
+
+- Configuration: /srv/docker-data/unpackerr
+- Downloads: /srv/media/torrents
+- Runs as UID/GID 1000:1000
+- Limited to one concurrent extraction
+- Original torrent archives retained
+- Extracted files cleaned up five minutes after import
+- API credentials stored outside the Git repository
+
+Validation:
+- Sonarr: eight archived episodes successfully extracted
+  and imported, with zero failures or retries.
+- Radarr: API connection confirmed; extraction test pending.
 
 ## Networking
 
