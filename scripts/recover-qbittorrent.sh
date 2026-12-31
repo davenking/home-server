@@ -3,23 +3,126 @@
 set -euo pipefail
 
 # KingyPiNAS - Automatic qBittorrent recovery
-# Stage 1 - Monitoring validation and fault detection
-# Observation only - no automatic recovery actions
+# Stage 3 - Dry-run recovery, live safety checks and cooldown
+# No automatic container restarts enabled
 
 # -----------------------------------------------------------------------------
 # Configuration
 # -----------------------------------------------------------------------------
 
+# File locations
 STATUS_FILE="${1:-/srv/home-server/dashboard/status.json}"
-MAX_DATA_AGE=120
-TIMESTAMP_PATTERN='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-5][0-9]$'
 STATE_FILE="${2:-/tmp/test-recovery-state.json}"
+RECOVERY_HISTORY_FILE="${STATE_FILE%.json}-history.json"
+
+# Timing thresholds (seconds)
+MAX_DATA_AGE=120
 MAX_SAMPLE_GAP=120
 MIN_FAULT_DURATION=300
+RECOVERY_COOLDOWN=1800
+
+# Timestamp validation
+TIMESTAMP_PATTERN='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-5][0-9]$'
 
 # -----------------------------------------------------------------------------
 # Functions
 # -----------------------------------------------------------------------------
+
+record_recovery_attempt() {
+    local timestamp="$1"
+
+    jq -n --argjson timestamp "$timestamp" '{
+        last_recovery_attempt_epoch: $timestamp
+    }' > "${RECOVERY_HISTORY_FILE}.tmp" || return 1
+
+    mv "${RECOVERY_HISTORY_FILE}.tmp" "$RECOVERY_HISTORY_FILE"
+}
+
+validate_recovery_cooldown() {
+    local now="$1"
+    local history_json
+    local last_attempt
+    local elapsed
+
+    if ! history_json=$(cat "$RECOVERY_HISTORY_FILE"); then
+        echo "Unable to read recovery history"
+        return 1
+    fi
+
+    if ! jq -se --argjson now "$now" '
+        if length == 1 and (.[0] | type) == "object" then
+            .[0] |
+            has("last_recovery_attempt_epoch") and
+            (
+                (.last_recovery_attempt_epoch == null) or
+                (
+                    (.last_recovery_attempt_epoch |
+                        type == "number" and . > 0 and . == floor)
+                    and
+                    (.last_recovery_attempt_epoch <= $now)
+                )
+            )
+        else
+            false
+        end
+    ' <<< "$history_json" >/dev/null; then
+        echo "Invalid recovery history"
+        return 1
+    fi
+
+    last_attempt=$(jq -r '.last_recovery_attempt_epoch' <<< "$history_json")
+
+    if [[ "$last_attempt" == "null" ]]; then
+        echo "No previous recovery attempt"
+        return 0
+    fi
+
+    elapsed=$((now - last_attempt))
+
+    if (( elapsed < RECOVERY_COOLDOWN )); then
+        echo "Recovery cooldown active"
+        return 1
+    fi
+
+    echo "Recovery cooldown passed"
+    return 0
+}
+
+dry_run_recovery()  {
+    echo "[DRY RUN] Would restart qBittorrent container"
+}
+
+validate_live_conditions() {
+    local live_vpn_health
+    local live_qbittorrent_state
+
+    # Obtain live VPN health.
+    if ! live_vpn_health=$(docker inspect -f '{{.State.Health.Status}}' gluetun); then
+        echo "Unable to determine live VPN health"
+        return 1
+    fi
+
+    # Obtain live qBittorrent state.
+    if ! live_qbittorrent_state=$(docker inspect -f '{{.State.Status}}' qbittorrent); then
+        echo "Unable to determine live qBittorrent state"
+        return 1
+    fi
+
+    # Check that VPN is healthy.
+    if [[ "$live_vpn_health" != "healthy" ]]; then
+        echo "Live VPN is not healthy"
+        return 1
+    fi
+
+    # Check that qBittorrent is running.
+    if [[ "$live_qbittorrent_state" != "running" ]]; then
+        echo "Live qBittorrent is not running"
+        return 1
+    fi
+
+    echo "Live safety checks passed"
+    return 0
+}
 
 clear_fault_state() {
     jq -n '{
@@ -292,6 +395,27 @@ if [[ "$vpn_health" == "healthy" && "$qbittorrent_state" == "running" ]]; then
 
                 if (( fault_duration >= MIN_FAULT_DURATION )); then
                     echo "Persistent fault confirmed"
+
+
+
+	    if validate_live_conditions; then
+	        attempt_epoch=$(date +%s)
+
+	        if validate_recovery_cooldown "$attempt_epoch"; then
+	            if record_recovery_attempt "$attempt_epoch"; then
+	                dry_run_recovery
+	            else
+	                echo "Recovery aborted: unable to record attempt"
+	            fi
+	        else
+	            echo "Recovery aborted: cooldown check failed"
+	        fi
+
+	    else
+	        echo "Recovery aborted: live safety checks failed"
+	    fi
+
+
                 else
                     echo "Fault duration below recovery threshold"
                 fi
