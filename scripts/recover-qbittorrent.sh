@@ -10,10 +10,31 @@ set -euo pipefail
 # Configuration
 # -----------------------------------------------------------------------------
 
-# File locations
-STATUS_FILE="${1:-/srv/home-server/dashboard/status.json}"
-STATE_FILE="${2:-/tmp/test-recovery-state.json}"
+RECOVERY_MODE="dry-run"
+
+if [[ "${1:-}" == "--execute" ]]; then
+
+    if (( $# != 1 )); then
+        echo "Execute mode does not accept test file arguments"
+        exit 1
+    fi
+
+    if ! mountpoint -q /srv; then
+        echo "RAID is not mounted"
+        exit 1
+    fi
+
+    RECOVERY_MODE="execute"
+    STATUS_FILE="/srv/home-server/dashboard/status.json"
+    STATE_FILE="/srv/kingypinas-state/qbittorrent-live.json"
+
+else
+    STATUS_FILE="${1:-/srv/home-server/dashboard/status.json}"
+    STATE_FILE="${2:-/srv/kingypinas-state/qbittorrent-dry-run.json}"
+fi
+
 RECOVERY_HISTORY_FILE="${STATE_FILE%.json}-history.json"
+LOCK_FILE="${STATE_FILE%.json}.lock"
 
 # Timing thresholds (seconds)
 MAX_DATA_AGE=120
@@ -27,6 +48,105 @@ TIMESTAMP_PATTERN='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-
 # -----------------------------------------------------------------------------
 # Functions
 # -----------------------------------------------------------------------------
+
+verify_recovery() {
+    local attempt
+    local live_info
+
+    # Allow qBittorrent time to reconnect and rebuild its DHT table.
+    for (( attempt=1; attempt<=8; attempt++ )); do
+        sleep 15
+
+        echo "Post-recovery verification: attempt $attempt of 8"
+
+        if validate_live_conditions &&
+            live_info=$(docker exec qbittorrent curl -fsS --max-time 10 \
+                http://127.0.0.1:8080/api/v2/transfer/info) &&
+            jq -se '
+                length == 1 and
+                (.[0] |
+                    type == "object" and
+                    .connection_status == "connected" and
+                    (.dht_nodes | type == "number" and . > 0 and . == floor)
+                )
+            ' <<< "$live_info" >/dev/null; then
+
+            echo "Recovery successful: connectivity restored"
+            return 0
+        fi
+    done
+
+    echo "Recovery unsuccessful: restored connectivity not confirmed"
+    return 1
+}
+
+perform_recovery() {
+    case "$RECOVERY_MODE" in
+        dry-run)
+            dry_run_recovery
+            ;;
+
+        execute)
+            echo "Restarting qBittorrent container"
+
+            if docker restart qbittorrent; then
+                echo "qBittorrent restart command succeeded"
+                verify_recovery
+            else
+                echo "qBittorrent restart command failed"
+                return 1
+            fi
+            ;;
+
+        *)
+            echo "Invalid recovery mode"
+            return 1
+            ;;
+    esac
+}
+
+validate_live_connectivity() {
+    local live_info
+
+    # Obtain current connectivity information directly from qBittorrent.
+    if ! live_info=$(docker exec qbittorrent curl -fsS --max-time 10 \
+        http://127.0.0.1:8080/api/v2/transfer/info); then
+        echo "Unable to obtain live connectivity information"
+        return 1
+    fi
+
+    # Validate the API response.
+    if ! jq -se '
+        length == 1 and
+        (.[0] |
+            type == "object" and
+            (
+                .connection_status == "connected" or
+                .connection_status == "firewalled" or
+                .connection_status == "disconnected"
+            ) and
+            (.dht_nodes | type == "number" and . >= 0 and . == floor)
+        )
+    ' <<< "$live_info" >/dev/null; then
+        echo "Invalid live connectivity information"
+        return 1
+    fi
+
+    # Confirm that the connectivity fault still exists.
+    if jq -e '
+        (
+            .connection_status == "firewalled" or
+            .connection_status == "disconnected"
+        ) and
+        .dht_nodes == 0
+    ' <<< "$live_info" >/dev/null; then
+        echo "Live connectivity fault confirmed"
+        return 0
+    fi
+
+    echo "Live connectivity fault no longer present"
+    return 1
+}
 
 record_recovery_attempt() {
     local timestamp="$1"
@@ -271,6 +391,28 @@ validate_monitoring_data() {
     return 0
 }
 
+# -----------------------------------------------------------------------------
+# Prevent overlapping recovery checks
+# -----------------------------------------------------------------------------
+
+if ! exec 9>>"$LOCK_FILE"; then
+    echo "Unable to open recovery lock file"
+    exit 1
+fi
+
+if flock -n -E 75 9; then
+    :
+else
+    lock_rc=$?
+
+    if (( lock_rc == 75 )); then
+        echo "Another recovery check is already running"
+        exit 0
+    fi
+
+    echo "Unable to acquire recovery lock"
+    exit 1
+fi
 
 # -----------------------------------------------------------------------------
 # Read and validate the monitoring snapshot
@@ -396,29 +538,25 @@ if [[ "$vpn_health" == "healthy" && "$qbittorrent_state" == "running" ]]; then
                 if (( fault_duration >= MIN_FAULT_DURATION )); then
                     echo "Persistent fault confirmed"
 
+                    if validate_live_conditions && validate_live_connectivity; then
+                        attempt_epoch=$(date +%s)
 
-
-	    if validate_live_conditions; then
-	        attempt_epoch=$(date +%s)
-
-	        if validate_recovery_cooldown "$attempt_epoch"; then
-	            if record_recovery_attempt "$attempt_epoch"; then
-	                dry_run_recovery
-	            else
-	                echo "Recovery aborted: unable to record attempt"
-	            fi
-	        else
-	            echo "Recovery aborted: cooldown check failed"
-	        fi
-
-	    else
-	        echo "Recovery aborted: live safety checks failed"
-	    fi
-
-
+                        if validate_recovery_cooldown "$attempt_epoch"; then
+                            if record_recovery_attempt "$attempt_epoch"; then
+                                perform_recovery
+                            else
+                                echo "Recovery aborted: unable to record attempt"
+                            fi
+                        else
+                            echo "Recovery aborted: cooldown check failed"
+                        fi
+                    else
+                        echo "Recovery aborted: live safety checks failed"
+                    fi
                 else
                     echo "Fault duration below recovery threshold"
                 fi
+
             fi
 
         else
